@@ -81,7 +81,7 @@ function gl-watch() {
 }
 
 # Watch and trigger manual jobs (e.g. gl-watch-auto --smart, or gl-watch-auto -j deploy)
-function gl-watch-auto() {
+function gl-watch-auto() (
 	local branch_name=$(_gl_default_branch)
 	local repo_flag=""
 	local run_jobs=()
@@ -128,7 +128,9 @@ function gl-watch-auto() {
 		return 1
 	fi
 
-	TMP_FNAME="/tmp/glpipeline_auto.json"
+	local tmp_fname
+	tmp_fname=$(mktemp "${TMPDIR:-/tmp}/glpipeline_auto.XXXXXXXXXX") || return 1
+	trap 'rm -f -- "$tmp_fname"' EXIT
 	local triggered_ids=()
 	# Give GitLab 10 seconds to catch up after a push.
 	local startup_deadline=$((SECONDS + 10))
@@ -136,7 +138,7 @@ function gl-watch-auto() {
 	local job_ids job_id job_name triggered_any
 	while true; do
 		# Retry missing pipelines during the startup window.
-		if ! _gl_fetch_pipeline "${branch_name}" "${repo_flag}" ${TMP_FNAME}; then
+		if ! _gl_fetch_pipeline "${branch_name}" "${repo_flag}" "$tmp_fname"; then
 			if (( SECONDS >= startup_deadline )); then
 				return 1
 			fi
@@ -146,7 +148,7 @@ function gl-watch-auto() {
 		fi
 
 		# An old completed pipeline may still be visible until the new one starts.
-		pipeline_status=$(jq -r '.detailed_status.text' ${TMP_FNAME})
+		pipeline_status=$(jq -r '.detailed_status.text' "$tmp_fname")
 		if [[ "$pipeline_status" == "Running" || "$pipeline_status" == "Pending" ]]; then
 			# Once activity is seen, completion no longer needs a startup delay.
 			startup_deadline=0
@@ -161,7 +163,7 @@ function gl-watch-auto() {
 			.jobs[] | select(.status == "manual")
 			| select((.name as $name | $ARGS.positional | index($name)) or
 				($smart and (.name | test("deploy|push|migrate"; "i")))) | .id
-		' "${run_jobs[@]}" < "$TMP_FNAME") || return 1
+		' "${run_jobs[@]}" < "$tmp_fname") || return 1
 
 		triggered_any=false
 		for job_id in ${(f)job_ids}; do
@@ -170,7 +172,7 @@ function gl-watch-auto() {
 				continue
 			fi
 
-			job_name=$(jq -r --argjson id "$job_id" '.jobs[] | select(.id == $id) | .name' "$TMP_FNAME")
+			job_name=$(jq -r --argjson id "$job_id" '.jobs[] | select(.id == $id) | .name' "$tmp_fname")
 			echo "Triggering manual job: ${job_name} (id: ${job_id})"
 			glab ci trigger "${job_id}" -b ${branch_name} ${repo_flag} || return 1
 			triggered_ids+=("${job_id}")
@@ -183,12 +185,12 @@ function gl-watch-auto() {
 			continue
 		fi
 
-		if _gl_pipeline_report_if_done ${TMP_FNAME}; then
+		if _gl_pipeline_report_if_done "$tmp_fname"; then
 			break
 		fi
 		sleep 10
 	done
-}
+)
 
 # View logs for pipeline failures (e.g. gl-failed -b <branch_name> -R <repo_name>)
 function gl-failed() {
