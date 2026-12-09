@@ -156,11 +156,11 @@ function gl-watch-auto() {
 			continue
 		fi
 
-		# Match explicit -j names or, with --smart, names containing deploy or push.
+		# Match explicit -j names or, with --smart, names containing deploy, push, or migrate.
 		job_ids=$(jq -r --argjson smart "$smart" --args '
 			.jobs[] | select(.status == "manual")
 			| select((.name as $name | $ARGS.positional | index($name)) or
-				($smart and (.name | test("deploy|push"; "i")))) | .id
+				($smart and (.name | test("deploy|push|migrate"; "i")))) | .id
 		' "${run_jobs[@]}" < "$TMP_FNAME") || return 1
 
 		triggered_any=false
