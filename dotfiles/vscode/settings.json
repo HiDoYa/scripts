@@ -69,6 +69,7 @@
   },
   "python.REPL.enableREPLSmartSend": false,
   "python-envs.inlineScripts.enabled": true,
+  "ty.experimental.useUv": "scripts",
   "black-formatter.args": [
     "--line-length",
     "120"

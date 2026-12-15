@@ -1,0 +1,21 @@
+{
+    "ty.experimental.useUv": "scripts",
+    "python-envs.pythonProjects": [
+        {
+            "path": "dotfiles/install.py",
+            "envManager": "ms-python.python:venv",
+            "packageManager": "ms-python.python:pip",
+            "_inlineScriptRegistration": {
+                "kind": "created"
+            }
+        },
+        {
+            "path": "vupdate/vupdate.py",
+            "envManager": "ms-python.python:venv",
+            "packageManager": "ms-python.python:pip",
+            "_inlineScriptRegistration": {
+                "kind": "created"
+            }
+        }
+    ]
+}
