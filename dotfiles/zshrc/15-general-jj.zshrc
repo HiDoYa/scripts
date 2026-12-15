@@ -63,6 +63,8 @@ function jj-openmr() {
 # JJ: Create new MR based on bookmark (optional flag: --draft)
 function jj-newmr() {
 	local draft_flag=false
+	local closest_bookmark project_id mr_response mr_already_exists
+	local title target_branch payload created_mr web_url
 
 	# Parse arguments
 	while [[ $# -gt 0 ]]; do
@@ -78,18 +80,23 @@ function jj-newmr() {
 		esac
 	done
 
-	closest_bookmark=$(jj-prox)
-	closest_bookmark_is_trunk=$(echo $closest_bookmark | grep -E "^(master|main)$")
-	if [[ -n "${closest_bookmark_is_trunk}" ]]; then
-		echo "Close bookmark not found"
-		return
+	closest_bookmark=$(jj-prox) || return 1
+	if [[ -z "$closest_bookmark" || "$closest_bookmark" == master || "$closest_bookmark" == main ]]; then
+		print -u2 -r -- "No feature bookmark found. Create one before running jj-newmr."
+		return 1
 	fi
 
-	project_id=$(glab repo view -F json | jq '.id')
-	mr_already_exists=$(curl --silent -X GET \
+	project_id=$(glab repo view -F json | jq -er '.id | numbers') || return 1
+	mr_response=$(curl --silent --show-error --fail-with-body --get \
 		-H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
 		-H "Content-Type: application/json" \
-		"${GITLAB_BASE_URL}/api/v4/projects/${project_id}/merge_requests?source_branch=${closest_bookmark}&state=opened" | jq -r '.[] | .title')
+		--data-urlencode "source_branch=${closest_bookmark}" \
+		--data-urlencode "state=opened" \
+		"${GITLAB_BASE_URL}/api/v4/projects/${project_id}/merge_requests") || {
+		print -u2 -r -- "Failed to check existing merge requests: ${mr_response}"
+		return 1
+	}
+	mr_already_exists=$(print -r -- "$mr_response" | jq -r '.[] | .title') || return 1
 
 	if [[ -n "$mr_already_exists" ]]; then
 		echo "Merge request already exists."
@@ -97,22 +104,34 @@ function jj-newmr() {
 	fi
 
 	# Prepare title with optional Draft: prefix
-	local title="${closest_bookmark}"
+	title="${closest_bookmark}"
 	if [[ "$draft_flag" == true ]]; then
 		title="Draft: ${closest_bookmark}"
 	fi
 
 	# Many glab-cli commands no longer work with jj (esp ones pertaining to MRs)
 	# but project based ones still work fine
-	created_mr=$(curl --silent -X POST \
+	target_branch=$(jj-trunk) || return 1
+	payload=$(jq -n --arg title "$title" --arg source "$closest_bookmark" --arg target "$target_branch" \
+		'{title: $title, source_branch: $source, target_branch: $target, squash: true, remove_source_branch: true}') || return 1
+	created_mr=$(curl --silent --show-error --fail-with-body -X POST \
 		-H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
 		-H "Content-Type: application/json" \
-		-d "{\"title\": \"${title}\", \"source_branch\": \"${closest_bookmark}\", \"target_branch\": \"$(jj-trunk)\", \"squash\": true, \"remove_source_branch\": true}" \
-		"$GITLAB_BASE_URL/api/v4/projects/${project_id}/merge_requests")
+		-d "$payload" \
+		"$GITLAB_BASE_URL/api/v4/projects/${project_id}/merge_requests") || {
+		print -u2 -r -- "Failed to create merge request for '${closest_bookmark}': ${created_mr}"
+		if [[ "$created_mr" == *"Source branch does not exist"* ]]; then
+			print -u2 -r -- "Run jj-push, then retry jj-newmr."
+		fi
+		return 1
+	}
 
-	web_url=$(echo $created_mr | jq -r '.web_url')
-	echo $web_url
-	open $web_url
+	web_url=$(print -r -- "$created_mr" | jq -er '.web_url | strings | select(test("^https?://"))') || {
+		print -u2 -r -- "GitLab returned no merge request URL: ${created_mr}"
+		return 1
+	}
+	print -r -- "$web_url"
+	open "$web_url"
 }
 
 # JJ: Push change to bookmark at current change

@@ -1,5 +1,8 @@
-#!/usr/bin/python3
-# This script is left intentionally minimal to ensure it can be ran on any new setup with no other dependencies
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.8"
+# dependencies = ["json5==0.17.3"]
+# ///
 
 RED = "\033[31m"
 GREEN = "\033[32m"
@@ -9,8 +12,11 @@ BLUE = "\033[34m"
 import argparse
 import difflib
 import glob
+import json
 import os
 import shutil
+
+import json5
 
 HOME = os.getenv("HOME")
 
@@ -64,7 +70,12 @@ def copy_to_file_with_prompt(src_fname, dst_fname):
         print(f"{RED}Skipping file write...{RESET}")
 
 
-def print_diff(existing_file, new_file):
+def normalize_jsonc(contents):
+    """Normalize JSONC for comparison while preserving strings and array order."""
+    return json.dumps(json5.loads(contents), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def print_diff(existing_file, new_file, jsonc=False):
     if not os.path.isfile(existing_file):
         print(f"{RED}File does not currently exist{RESET}")
         # There is always a diff if original file DNE
@@ -72,8 +83,23 @@ def print_diff(existing_file, new_file):
 
     with open(existing_file) as existing_fd:
         with open(new_file) as new_fd:
+            existing_contents = existing_fd.read()
+            new_contents = new_fd.read()
+            if jsonc:
+                try:
+                    normalized_existing = normalize_jsonc(existing_contents)
+                    normalized_new = normalize_jsonc(new_contents)
+                except ValueError as error:
+                    print(f"{RED}Cannot parse JSONC, showing text diff: {error}{RESET}")
+                else:
+                    existing_contents = normalized_existing
+                    new_contents = normalized_new
+
             diff = difflib.unified_diff(
-                existing_fd.readlines(), new_fd.readlines(), fromfile="existing_file", tofile="new_file"
+                existing_contents.splitlines(keepends=True),
+                new_contents.splitlines(keepends=True),
+                fromfile="existing_file",
+                tofile="new_file",
             )
 
             diff = list(diff)
@@ -111,7 +137,7 @@ def direct_copy_workflow(config_src_dir, config_dir):
         src_fname = f"{abs_config_src_dir}/{file}"
         dst_fname = f"{config_dir}/{file}"
 
-        changed = print_diff(dst_fname, src_fname)
+        changed = print_diff(dst_fname, src_fname, jsonc=config_src_dir == "vscode")
         if changed:
             copy_to_file_with_prompt(src_fname, dst_fname)
         else:
